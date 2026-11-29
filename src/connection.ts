@@ -5,7 +5,7 @@ import { validateEndpoint, noRedirectFetch } from "./endpoint.mjs"
 
 export async function connection(ctx: Plugin.Context): Promise<Endpoint> {
   const info = await ctx.client.server.info({ signal: AbortSignal.timeout(5000) })
-  const local = await Service.discover({ version: "2.3.2" })
+  const local = await Service.discover({ version: info.version })
   const arg = process.argv.findIndex((value) => value === "--server")
   const explicit = ctx.options.server ??
     (arg >= 0 ? process.argv[arg + 1] : process.argv.find((v) => v.startsWith("--server="))?.slice(9))
