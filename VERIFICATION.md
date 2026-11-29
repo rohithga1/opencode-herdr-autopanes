@@ -1,5 +1,15 @@
 # Verification history
 
+## v0.2.2 server discovery — 2026-11-29
+
+Discovery now matches the connected server's reported version rather than a
+hardcoded SDK version. The 29 TypeScript tests and typecheck pass, including a
+regression covering a newer server and refusal of a different PID. Live
+connection identity verification passed against OpenCode 2.4.3.
+
+This patch does not repeat the earlier full Herdr UI acceptance or dependency
+audit. See [release-checks/0.2.2.md](release-checks/0.2.2.md).
+
 ## v0.2.1 close-completed/documentation acceptance — 2026-11-23
 
 This release preserves the v0.1.0/v0.2.0 tags, release assets and checksums.

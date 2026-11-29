@@ -26,9 +26,9 @@ rasterized for readability. The names are harmless demonstration sessions.
 
 ## Status
 
-The published release is experimental **v0.2.1**. It includes
-`/herdr-autopanes-close-completed`, accurate close results, workspace guidance,
-and the documentation/media in this repository.
+The published release is experimental **v0.2.2**. It fixes server discovery
+after OpenCode upgrades while preserving `/herdr-autopanes-close-completed`,
+accurate close results, and workspace guidance.
 
 Grouping uses the bundled Herdr Sidebar companion extension, not stock
 `hs_parent`: stock grouping is same-tab only. The bundled companion is pinned
@@ -41,7 +41,7 @@ cross-tab extension and upstream licenses/notices included.
 Tested environment:
 
 - Ubuntu 26.04.1 LTS
-- OpenCode 2.3.2
+- OpenCode 2.3.2 (previous full workflow checks); 2.4.3 (connection verification)
 - Herdr 0.9.5
 - Node 26.13.1 / npm 12.2.3
 - Python 3.14.4; setup requires Python 3.11+
@@ -56,13 +56,13 @@ Run these commands in a shell **inside the Herdr session you want to use**.
 Do not run setup from an OpenCode prompt.
 
 ```sh
-mkdir -p "$HOME/.local/share/opencode-herdr-autopanes/0.2.1"
-cd "$HOME/.local/share/opencode-herdr-autopanes/0.2.1"
-BASE=https://github.com/rohithga1/opencode-herdr-autopanes/releases/download/v0.2.1
-curl -fLO "$BASE/opencode-herdr-autopanes-0.2.1.tgz"
+mkdir -p "$HOME/.local/share/opencode-herdr-autopanes/0.2.2"
+cd "$HOME/.local/share/opencode-herdr-autopanes/0.2.2"
+BASE=https://github.com/rohithga1/opencode-herdr-autopanes/releases/download/v0.2.2
+curl -fLO "$BASE/opencode-herdr-autopanes-0.2.2.tgz"
 curl -fLO "$BASE/SHA256SUMS"
 sha256sum -c SHA256SUMS
-npm install --prefix "$PWD" --ignore-scripts --save-exact ./opencode-herdr-autopanes-0.2.1.tgz
+npm install --prefix "$PWD" --ignore-scripts --save-exact ./opencode-herdr-autopanes-0.2.2.tgz
 NEW="$PWD/node_modules/opencode-herdr-autopanes"
 python3 "$NEW/scripts/setup.py" install --dry-run
 python3 "$NEW/scripts/setup.py" install
@@ -73,7 +73,7 @@ This installs dependencies locally and registers both components. It does not
 publish to npm. OpenCode and Herdr reload their settings without a service
 restart. Keep the versioned directory while it is registered.
 
-For a v0.1.0 or v0.2.0 upgrade, keep the old package and pass its exact
+For a v0.1.0, v0.2.0 or v0.2.1 upgrade, keep the old package and pass its exact
 absolute path:
 
 ```sh
@@ -191,7 +191,7 @@ reconnection, project directories, and safe workspace creation.
 Advanced architecture and release evidence live in
 [docs/grouped-viewers.md](docs/grouped-viewers.md),
 [SECURITY_REVIEW.md](SECURITY_REVIEW.md), and
-[v0.2.1 release receipt](https://github.com/rohithga1/opencode-herdr-autopanes/blob/v0.2.1/release-checks/0.2.1.md).
+[v0.2.2 release receipt](https://github.com/rohithga1/opencode-herdr-autopanes/blob/v0.2.2/release-checks/0.2.2.md).
 
 ## Uninstall
 

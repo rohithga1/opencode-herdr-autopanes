@@ -1,6 +1,6 @@
 {
   "name": "opencode-herdr-autopanes",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Watch OpenCode subagents in a grouped Herdr sidebar without splitting your main terminal.",
   "license": "MIT",
   "author": "rohithga1",
