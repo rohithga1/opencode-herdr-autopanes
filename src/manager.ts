@@ -34,6 +34,7 @@ export class State {
   owner?: string
   pending = new Map<string, number>()
   completed = new Map<string, number>()
+  retryAt = new Map<string, number>()
 }
 export const newState = () => new State()
 
@@ -53,11 +54,14 @@ export class Manager {
     launch(session: Session, label: string): Promise<void>
     close(id: string): Promise<void>
     report(message: string): void
+    isDismissed?(id: string): boolean
+    setDismissed?(id: string, value: boolean): Promise<void>
     safeToClose?(id: string): Promise<boolean>
     canClosePane?(pane: Pane): true | CloseSkipReason
   }
   constructor(state: State, io: Manager["io"]) {
     this.state = state
+    this.state.retryAt ??= new Map()
     this.io = io
   }
 
@@ -88,30 +92,74 @@ export class Manager {
 
   consider(id: string) {
     return this.enqueue(async () => {
-      if (this.disposed || !this.state.owner || id === this.state.owner || this.state.seen.has(id)) return
-      const session = await this.get(id)
-      if (!session.parentID || !await this.descendant(session.parentID) || this.disposed) return
-      // Claim before touching Herdr: even failed layout discovery must deduplicate.
-      this.state.seen.add(id)
-      const panes = (await this.io.list()).filter((p) => owns(p, this.io.prefix))
-      if (panes.some((p) => paneSession(p, this.io.prefix) === id)) {
+      if (this.disposed) return
+      if (!this.state.owner) {
+        this.state.retryAt.set(id, 0)
         return
       }
-      if (panes.length >= this.io.max) {
-        this.io.report(`Herdr autopanes: pane limit ${this.io.max}; no viewer for ${id}. Agent continues normally. Retained panes count; use /herdr-autopanes-close-completed, then /herdr-autopanes-retry.`)
+      if (this.io.isDismissed?.(id)) {
+        this.state.seen.add(id)
+        this.state.retryAt.delete(id)
         return
       }
-      const title = (session.title ?? "subagent").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").slice(0, 60)
-      if (!this.disposed) await this.io.launch(session, `${this.io.prefix}${id} ${title}`)
+      if (this.state.retryAt.has(id)) {
+        if (Date.now() < this.state.retryAt.get(id)!) return
+        this.state.retryAt.delete(id)
+        this.state.seen.delete(id)
+      }
+      if (id === this.state.owner || this.state.seen.has(id)) return
+      try {
+        const session = await this.get(id)
+        if (!session.parentID || !await this.descendant(session.parentID) || this.disposed) return
+        // Claim before touching Herdr so concurrent events still deduplicate.
+        this.state.seen.add(id)
+        const panes = (await this.io.list()).filter((p) => owns(p, this.io.prefix))
+        if (panes.some((p) => paneSession(p, this.io.prefix) === id)) return
+        if (panes.length >= this.io.max) {
+          this.io.report(`Herdr autopanes: pane limit ${this.io.max}; no viewer for ${id}. Agent continues normally. Retained panes count; use /herdr-autopanes-close-completed, then /herdr-autopanes-retry.`)
+          return
+        }
+        const title = (session.title ?? "subagent").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").slice(0, 60)
+        if (!this.disposed) await this.io.launch(session, `${this.io.prefix}${id} ${title}`)
+      } catch (error) {
+        this.state.seen.add(id)
+        this.state.retryAt.set(id, Date.now() + 5000)
+        throw error
+      }
     })
+  }
+
+  recover() {
+    return Promise.all([...this.state.retryAt.keys()].map((id) => this.consider(id))).then(() => {})
+  }
+
+  private async closeViewer(pane: Pane, verify?: () => Promise<boolean>) {
+    const id = paneSession(pane, this.io.prefix)
+    const remember = !!id && !this.io.isDismissed?.(id)
+    // Save before closing so exiting immediately cannot resurrect the viewer.
+    // If saving fails, keep the pane open rather than claim a durable closure.
+    if (remember) await this.io.setDismissed?.(id, true)
+    let closed = false
+    try {
+      if (verify && !await verify()) return false
+      await this.io.close(pane.pane_id)
+      closed = true
+      if (id) {
+        this.state.seen.add(id)
+        this.state.retryAt.delete(id)
+      }
+      return true
+    } finally {
+      if (!closed && remember) await this.io.setDismissed?.(id, false)
+    }
   }
 
   cleanup() {
     return this.enqueue(async () => {
-      // Ownership labels include the owning terminal context, not just project.
+      // Ownership metadata (or legacy labels) includes the owning terminal context.
       for (const pane of await this.io.list()) {
         if (!owns(pane, this.io.prefix)) continue
-        try { await this.io.close(pane.pane_id) }
+        try { await this.closeViewer(pane) }
         catch (error) { this.io.report(`Could not close ${pane.pane_id}: ${String(error)}`) }
       }
       this.io.report("Viewer tabs closed. Conversations preserved; any active work continues.")
@@ -166,37 +214,48 @@ export class Manager {
       const since = this.state.completed.get(pane.pane_id) ?? now
       this.state.completed.set(pane.pane_id, since)
       if (now - since < delayMs) continue
-      const current = (await this.io.list()).find((p) => p.pane_id === pane.pane_id)
-      if (!current || !owns(current, this.io.prefix)) {
-        skip("viewer changed or ownership became uncertain")
-        continue
-      }
-      if (current.focused) {
-        skip("currently inspected")
-        continue
-      }
-      const currentBlock = this.io.canClosePane?.(current)
-      if (currentBlock !== undefined && currentBlock !== true) {
-        skip(currentBlock)
-        continue
-      }
-      const currentStatus = current.tokens?.ocap_status ?? current.agent_status ?? ""
-      const currentSafe = await safe(id)
-      if (!["idle", "done"].includes(currentStatus)) {
-        skip(currentStatus === "working" ? "native work still running or blocked" : "completion state uncertain")
-        continue
-      }
-      if (currentSafe === undefined) {
-        skip("state/API could not be verified")
-        continue
-      }
-      if (!currentSafe) {
-        skip("native work still running or blocked")
-        continue
-      }
-      if (this.disposed) return
       try {
-        await this.io.close(pane.pane_id)
+        const closed = await this.closeViewer(pane, async () => {
+          // Recheck after the durable write, which may have waited for a file lock.
+          if (this.disposed) return false
+          let current: Pane | undefined
+          try { current = (await this.io.list()).find((p) => p.pane_id === pane.pane_id) }
+          catch {
+            skip("state/API could not be verified")
+            return false
+          }
+          if (!current || !owns(current, this.io.prefix) || paneSession(current, this.io.prefix) !== id) {
+            skip("viewer changed or ownership became uncertain")
+            this.state.completed.delete(pane.pane_id)
+            return false
+          }
+          if (current.focused) {
+            skip("currently inspected")
+            return false
+          }
+          const currentBlock = this.io.canClosePane?.(current)
+          if (currentBlock !== undefined && currentBlock !== true) {
+            skip(currentBlock)
+            return false
+          }
+          const currentStatus = current.tokens?.ocap_status ?? current.agent_status ?? ""
+          const currentSafe = await safe(id)
+          if (!["idle", "done"].includes(currentStatus)) {
+            skip(currentStatus === "working" ? "native work still running or blocked" : "completion state uncertain")
+            return false
+          }
+          if (currentSafe === undefined) {
+            skip("state/API could not be verified")
+            return false
+          }
+          if (!currentSafe) {
+            skip("native work still running or blocked")
+            return false
+          }
+          return !this.disposed
+        })
+        if (this.disposed) return
+        if (!closed) continue
         if (summary) summary.closed++
       } catch (error) {
         if (summary) summary.failed++
@@ -226,7 +285,11 @@ export class Manager {
 
   retry(ids: string[]) {
     return this.enqueue(async () => {
-      for (const id of ids) this.state.seen.delete(id)
+      for (const id of ids) {
+        await this.io.setDismissed?.(id, false)
+        this.state.seen.delete(id)
+        this.state.retryAt.delete(id)
+      }
     }).then(() => Promise.all(ids.map((id) => this.consider(id)))).then(() => {})
   }
 

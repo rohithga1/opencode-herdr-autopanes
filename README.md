@@ -105,6 +105,18 @@ return. A second orchestrator in the same workspace gets its own group.
 Click a child row in Herdr’s left sidebar to inspect it. Click its parent row
 to return to the orchestrator. Grouping is visual and not collapsible.
 
+Child viewers disable OpenCode's internal session tabs: selecting one of those
+tabs resolves a child to its family root and can show the main conversation.
+Herdr's tabs still work normally. `/herdr-autopanes-status` (also
+`/herdr-autopanes-help`) shows the intended child and current conversation,
+plus the owner terminal and cleanup instructions.
+Cleanup commands are intentionally available only in the owner terminal,
+not in a child viewer.
+Dedicated viewers also restore their verified child conversation if OpenCode's
+native parent navigation (for example, Escape in the child picker) leaves it.
+Use Herdr's parent row to return to the owner terminal instead. If the child
+session is deleted, this navigation protection stops rather than recreating it.
+
 ### Close completed viewers
 
 In this checkout, the new palette/slash command is:
@@ -120,10 +132,26 @@ pending forms/permissions, ownership-uncertain viewers, and the viewer
 currently focused in Herdr remain open. Conversations are preserved; native
 sessions are never cancelled.
 
+Closures made by this command, cleanup, or automatic closing are remembered for
+the owner conversation across OpenCode exits and restarts. Reopening that
+conversation does not recreate dismissed viewers. New children still open
+normally; use `/herdr-autopanes-retry CHILD_SESSION_ID` to reopen one explicitly.
+If saving a dismissal fails, its viewer stays open and a warning is shown.
+
 Inspection protection is transient: viewing a completed child and then
 returning to its parent does **not** permanently exclude that child from this
 explicit action. Explicit pins are separate from automatic focus protection and
 remain protected. Automatic closing stays conservative and disabled by default.
+
+To pin a viewer, set its `ocap_pin` metadata token from a Herdr shell
+(replace `PANE_ID` with the viewer's ID from `herdr pane list`):
+
+```sh
+herdr pane report-metadata PANE_ID --source autopanes-user --token ocap_pin=1
+```
+
+Run the same command with `ocap_pin=0` to unpin it. Explicit pins protect
+completion-based closing, not the broader cleanup command below.
 
 The command is included in v0.2.1.
 
@@ -148,6 +176,12 @@ work continues.”**
 When the viewer limit is reached, retained viewers count. The warning suggests
 `/herdr-autopanes-close-completed`, followed by retrying
 the skipped child. Native work continues even when no viewer is opened.
+
+Events received before the owner is selected are deferred. Failed launches
+retry automatically after a five-second cooldown; the native cached session
+family is reconciled every five seconds to recover missed startup/reconnect
+events. Closing a viewer directly in Herdr keeps it closed for the current TUI
+lifetime; use the plugin's close commands to remember dismissal across restarts.
 
 ## Defaults and configuration
 

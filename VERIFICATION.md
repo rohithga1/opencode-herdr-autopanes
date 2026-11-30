@@ -1,5 +1,66 @@
 # Verification history
 
+## Unreleased review fixes and GitHub issues #6–#8 — 2026-11-30
+
+- Repeated identical warnings are limited to once per 30 seconds. Completion
+  closing rechecks both ownership and child-session identity. Tests use readable
+  labels plus ownership tokens, matching production, and retain legacy-label
+  coverage. Removed test-only focus pins; documented the actual `ocap_pin` token.
+- #6: an isolated OpenCode 2.4.3 PTY first attached to the intended completed
+  child. Selecting that child through the native tab API then changed the actual
+  route to its parent. Viewer launches now disable only OpenCode's internal
+  session tabs, preserving other inline CLI settings and Herdr's own tabs.
+  Repeating the same selection using the generated launch configuration and
+  `src/viewer.mjs` kept the route on the child; its message IDs were unchanged
+  and its private one-use configuration was deleted. The Herdr CLI was a test
+  stub, so no real Herdr panes or user layout were modified.
+- The installed Herdr reporter also resolves child routes to the family root.
+  Its `agent_session` alone is therefore not evidence of the displayed
+  conversation. Viewer status now shows intended and actual routed session IDs.
+- Follow-up live smoke testing created Alpha/Beta viewers automatically, but
+  Alpha later displayed the main conversation despite the correct `--session`
+  argument and disabled internal tabs. Thus disabling tabs alone was insufficient.
+  An isolated PTY reproduced Escape in the native child picker navigating to the
+  parent with tabs disabled. Dedicated viewers now verify their target once and
+  restore it after native navigation; a 250 ms local router check makes no API
+  calls. Deleting the child or unloading the plugin stops protection. A failed
+  or mismatched identity check never forces navigation or creates a session.
+  Repeating the Escape case with protection enabled returned to the child.
+  After source hot reload, read-only terminal snapshots of the actual Alpha and
+  Beta panes showed their respective result markers and intended child IDs,
+  without the main conversation. No panes were closed or processes restarted.
+- #7: viewer status/help names the owner terminal and explains returning to the
+  parent row and running owner-only cleanup. Viewer recursion gating is unchanged.
+- #8: tests reproduce events arriving before owner capture and lookup/layout/
+  launch failures that formerly required explicit retry. Deferred events and
+  failed launches recover on the five-second reconciliation tick; cached native
+  family members cover missed startup/reconnect events. Cooldowns, reload
+  deduplication, ambiguous launch acknowledgements, and manual-close retention
+  are covered. The original issue's historical session IDs were unavailable, so
+  these are reproduced failure paths, not proof of which one occurred there.
+- Restart follow-up: reconciliation used to reopen children after cleanup or
+  close-completed because `seen` was only in TUI memory. Both commands and
+  automatic closing now save dismissals in OpenCode's durable plugin storage,
+  scoped to the owner conversation. Writes finish before closure, and failed or
+  safety-skipped closes roll back only new dismissals. Completion safety is
+  rechecked after the write. Explicit retry removes the selected dismissal.
+  Regression checks cover fresh TUI state, disk round-trip, other conversations,
+  storage errors, failed closes, and native/focus/ownership changes while saving.
+  An isolated OpenCode 2.4.3 run used three real TUI processes and a fake Herdr
+  CLI: close-completed saved four dismissals and closed four fake panes; reopening
+  the same owner created no panes; targeted retry restored only one child.
+  No real Herdr panes were changed or prompts submitted. Earlier closures cannot
+  be reconstructed retroactively; run an updated close command to record them.
+
+Checks: 94 Node tests, typecheck, 4 setup tests, and the 206-test companion suite
+(20 optional skips) passed. A second isolated OpenCode 2.4.3 TUI loaded the local
+plugin against the real service with only a fake Herdr CLI: two cached children
+received one launch each across two reconciliation ticks without any new
+creation/execution events. No prompts were sent and no real viewer panes created.
+
+No claim of a new full Herdr sidebar/live concurrent-delegation acceptance run;
+the earlier release receipts below remain historical evidence.
+
 ## v0.2.2 server discovery — 2026-11-29
 
 Discovery now matches the connected server's reported version rather than a
