@@ -12,17 +12,75 @@ export default Plugin.define({
     ctx.keymap.layer(() => ({
       mode: "global",
       commands: [{
-        id: "herdr-autopanes.status", title: "Herdr autopanes status", palette: true,
-        slash: { name: "herdr-autopanes-status" },
-        run: () => ctx.ui.toast.show({
-          title: "Herdr autopanes",
-          message: process.env.OPENCODE_HERDR_VIEWER === "1" ? "Viewer: recursive pane creation disabled." :
-            enabled(process.env) ? `Owner terminal: ${process.env.HERDR_PANE_ID}` : "Inactive: not in a Herdr pane.",
-        }),
+        id: "herdr-autopanes.status", title: "Herdr autopanes status / cleanup help", palette: true,
+        slash: { name: "herdr-autopanes-status", aliases: ["herdr-autopanes-help"] },
+        run: () => {
+          const route = ctx.ui.router.current()
+          const owner = process.env.OPENCODE_HERDR_OWNER_PANE_ID
+          ctx.ui.toast.show({
+            title: "Herdr autopanes", duration: 10000,
+            message: process.env.OPENCODE_HERDR_VIEWER === "1" ?
+              "Viewer: recursive pane creation disabled. " +
+              `Intended child: ${process.env.OPENCODE_HERDR_SESSION_ID ?? "unknown"}; ` +
+              `showing: ${route.type === "session" ? route.sessionID : route.type}. ` +
+              `Return to the parent row${owner ? ` (owner terminal: ${owner})` : ""} in Herdr, ` +
+              "then run /herdr-autopanes-close-completed or /herdr-autopanes-cleanup there. Conversations are preserved." :
+              enabled(process.env) ? `Owner terminal: ${process.env.HERDR_PANE_ID}` : "Inactive: not in a Herdr pane.",
+          })
+        },
       }],
     }))
+    if (process.env.OPENCODE_HERDR_VIEWER === "1") {
+      const target = process.env.OPENCODE_HERDR_SESSION_ID
+      // Older viewers lack a target; leave their status/help available.
+      if (!target) return
+      const warn = (message: string) => ctx.ui.toast.show({
+        title: "Herdr autopanes", message, variant: "warning", duration: 10000,
+      })
+      if (!/^ses_[A-Za-z0-9]+$/.test(target)) {
+        warn("Invalid child viewer session; automatic navigation disabled.")
+        return
+      }
+      let disposed = false
+      let timer: ReturnType<typeof setInterval> | undefined
+      const stop = ctx.data.on("session.deleted", (event) => {
+        if (event.data.sessionID !== target) return
+        disposed = true
+        clearInterval(timer)
+        stop()
+        warn("Child session was deleted; viewer navigation stopped. Return to the owner terminal.")
+      })
+      void ctx.client.session.get({ sessionID: target }, { signal: AbortSignal.timeout(5000) }).then((session) => {
+        if (disposed) return
+        if (session.id !== target) throw new Error("Session identity mismatch")
+        const keepChild = () => {
+          const route = ctx.ui.router.current()
+          if (!disposed && route.type !== "plugin" && (route.type !== "session" || route.sessionID !== target)) {
+            ctx.ui.router.navigate({ type: "session", sessionID: target })
+          }
+        }
+        keepChild()
+        // The router has no subscription API. A local-only check also covers
+        // native Escape/Up parent navigation and broadcast session selections.
+        timer = setInterval(keepChild, 250)
+      }).catch(() => {
+        if (!disposed) warn("Could not verify the child viewer session; automatic navigation disabled.")
+      })
+      return () => {
+        disposed = true
+        clearInterval(timer)
+        stop()
+      }
+    }
     if (!enabled(process.env)) return
-    const report = (message: string) => ctx.ui.toast.show({ title: "Herdr autopanes", message, variant: "warning", duration: 10000 })
+    const reported = new Map<string, number>()
+    const report = (message: string) => {
+      const now = Date.now()
+      for (const [text, time] of reported) if (now - time >= 30000) reported.delete(text)
+      if (reported.has(message)) return
+      reported.set(message, now)
+      ctx.ui.toast.show({ title: "Herdr autopanes", message, variant: "warning", duration: 10000 })
+    }
     if (!process.env.HERDR_WORKSPACE_ID) {
       report("Missing caller workspace context; autopanes disabled.")
       return
@@ -41,11 +99,12 @@ export default Plugin.define({
       return
     }
     const [memory] = ctx.storage.memory("owner", { initial: { state: newState() } })
+    const [dismissed, updateDismissed] = ctx.storage.store<Record<string, string[]>>("dismissed", { initial: {} })
     const state = memory.state
     state.completed ??= new Map()
     const captureOwner = () => {
       const route = ctx.ui.router.current()
-      if (!state.owner && route.type === "session") state.owner = route.sessionID
+      if (!state.owner && route.type === "session" && route.sessionID !== "dummy") state.owner = route.sessionID
     }
     captureOwner()
     const key = createHash("sha256").update(`${process.env.HERDR_SOCKET_PATH}\0${process.env.HERDR_PANE_ID}`).digest("hex").slice(0, 16)
@@ -69,6 +128,16 @@ export default Plugin.define({
       max,
       launch: async (session, label) => herdr.launch(session, label, await connection(ctx)),
       report,
+      isDismissed: (id) => !!state.owner && (dismissed[state.owner] ?? []).includes(id),
+      setDismissed: async (id, value) => {
+        const owner = state.owner
+        if (!owner) throw new Error("Select the owner conversation before closing or retrying viewers.")
+        await updateDismissed((draft) => {
+          const ids = draft[owner] ?? []
+          draft[owner] = value ? [...new Set([...ids, id])] : ids.filter((entry) => entry !== id)
+          if (!draft[owner].length) delete draft[owner]
+        })
+      },
       safeToClose: async (sessionID) => {
         return await activity(ctx.client, sessionID) === "done"
       },
@@ -129,7 +198,8 @@ export default Plugin.define({
         {
           id: "herdr-autopanes.retry", title: "Retry Herdr viewers for current descendants",
           palette: true, slash: { name: "herdr-autopanes-retry", arguments: true },
-          run: (input) => manager.retry(input?.trim() ? [input.trim()] : [...state.seen]),
+          run: (input) => manager.retry(input?.trim() ? [input.trim()] :
+            [...new Set([...state.seen, ...(state.owner ? dismissed[state.owner] ?? [] : [])])]),
         },
       ],
     }))
@@ -142,7 +212,12 @@ export default Plugin.define({
       void herdr.check().catch(() => report("Viewer status check failed."))
       if (++tick % 5 === 0 && !refreshing) {
         refreshing = true
-        void herdr.list().then(async (panes) => {
+        // Reconcile the native cached family after startup/reconnect missed events.
+        void Promise.all([
+          manager.recover(),
+          ...(state.owner ? ctx.data.session.family(state.owner)
+            .filter((id) => id !== state.owner).map((id) => manager.consider(id)) : []),
+        ]).then(() => herdr.list()).then(async (panes) => {
           for (const pane of panes) {
             if (pane.tokens?.ocap_owner !== `ocap:${key}:` || !pane.tokens.ocap_session) continue
             await herdr.status(`ocap:${key}:`, pane.tokens.ocap_session,

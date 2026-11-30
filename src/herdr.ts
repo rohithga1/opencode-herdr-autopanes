@@ -71,6 +71,14 @@ export class Herdr {
       throw new Error("Invalid child session ID or directory; refusing viewer launch")
     }
     if (session.location.workspaceID) throw new Error("Remote workspace locations are not supported; agent continues normally.")
+    let cli
+    try {
+      cli = JSON.parse(this.env.OPENCODE_CLI_CONFIG_CONTENT ?? "{}")
+      if (!cli || typeof cli !== "object" || Array.isArray(cli) ||
+          cli.tabs !== undefined && (!cli.tabs || typeof cli.tabs !== "object" || Array.isArray(cli.tabs))) throw new Error()
+    } catch {
+      throw new Error("Invalid inherited CLI configuration; refusing viewer launch")
+    }
     const dir = await mkdtemp(join(process.env.OPENCODE_TMP_DIR ?? (tmpdir() === "/tmp" ? "/tmp/opencode" : tmpdir()), "herdr-viewer-"))
     this.pending.set(dir, Date.now())
     const config = join(dir, "launch.json")
@@ -82,6 +90,11 @@ export class Herdr {
         args: ["--server", endpoint.url, "--session", session.id, session.location.directory],
         env: {
           OPENCODE_HERDR_VIEWER: "1",
+          OPENCODE_HERDR_SESSION_ID: session.id,
+          OPENCODE_HERDR_OWNER_PANE_ID: this.env.HERDR_PANE_ID,
+          // OpenCode's native tab selector resolves child IDs to their family root.
+          // Herdr already supplies the viewer tab; keep its conversation child-specific.
+          OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify({ ...cli, tabs: { ...cli.tabs, enabled: false } }),
           OPENCODE_CONFIG_DIR: this.env.OPENCODE_CONFIG_DIR,
           ...(endpoint.auth ? { OPENCODE_PASSWORD: endpoint.auth.password } : {}),
         },

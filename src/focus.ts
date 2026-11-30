@@ -1,6 +1,6 @@
 import { createConnection } from "node:net"
 
-export type CloseBlockReason = "currently inspected" | "explicitly pinned" | "inspection unavailable"
+export type CloseBlockReason = "currently inspected" | "inspection unavailable"
 
 // Herdr exposes the current focused pane, not a durable "was ever inspected"
 // flag. Automatic inspection protection follows focus changes; it must not turn
@@ -8,7 +8,6 @@ export type CloseBlockReason = "currently inspected" | "explicitly pinned" | "in
 export class FocusGuard {
   private ready = false
   private focused?: string
-  private explicitPins = new Set<string>()
   private socket
   constructor(path: string, report: (message: string) => void) {
     this.socket = createConnection(path)
@@ -30,7 +29,6 @@ export class FocusGuard {
           if (event.event === "pane_focused") this.focused = event.data.pane_id
           if (event.event === "pane_closed") {
             if (this.focused === event.data.pane_id) this.focused = undefined
-            this.explicitPins.delete(event.data.pane_id)
           }
           if (event.error) this.socket.destroy()
         } catch { this.socket.destroy() }
@@ -42,11 +40,8 @@ export class FocusGuard {
       report("Herdr focus stream unavailable; automatic viewer closing disabled. Manual cleanup still works.")
     })
   }
-  pin(id: string) { this.explicitPins.add(id) }
-  unpin(id: string) { this.explicitPins.delete(id) }
   canClose(id: string): true | CloseBlockReason {
     if (!this.ready) return "inspection unavailable"
-    if (this.explicitPins.has(id)) return "explicitly pinned"
     if (this.focused === id) return "currently inspected"
     return true
   }
